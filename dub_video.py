@@ -1,4 +1,6 @@
 import whisper
+import openai
+import deepl
 from googletrans import Translator
 import edge_tts
 from moviepy.editor import VideoFileClip, AudioFileClip, concatenate_audioclips
@@ -7,6 +9,9 @@ import os
 import argparse
 from urllib.error import HTTPError
 import asyncio
+from dotenv import load_dotenv
+
+load_dotenv()
 
 def extract_audio(video_path, audio_path):
     """
@@ -23,33 +28,70 @@ def extract_audio(video_path, audio_path):
 
 def transcribe_audio(audio_path):
     """
-    Transcribes the audio file to text with timestamps using Whisper.
+    Transcribes audio. Uses OpenAI Whisper API if a key is provided, otherwise falls back to the local model.
     """
+    openai_api_key = os.getenv("OPENAI_API_KEY")
+
+    if openai_api_key and openai_api_key != "your_openai_api_key_here":
+        try:
+            print("Attempting transcription with OpenAI Whisper API...")
+            client = openai.OpenAI(api_key=openai_api_key)
+            with open(audio_path, "rb") as audio_file:
+                transcript = client.audio.transcriptions.create(
+                    model="whisper-1",
+                    file=audio_file,
+                    response_format="verbose_json"
+                )
+            print("Audio transcribed successfully using OpenAI Whisper API.")
+            return transcript.segments
+        except Exception as e:
+            print(f"Error with OpenAI Whisper API: {e}")
+            print("Falling back to the local Whisper model.")
+
+    # Fallback to local Whisper model
     try:
+        print("Attempting transcription with local Whisper model...")
         # Using the "base" model; for better accuracy, "small", "medium", or "large" can be used.
         model = whisper.load_model("base")
-        print("Whisper model loaded.")
+        print("Local Whisper model loaded.")
 
-        result = model.transcribe(audio_path)
-        print("Audio transcribed successfully with timestamps.")
+        result = model.transcribe(audio_path, fp16=False) # fp16=False is safer for CPU execution
+        print("Audio transcribed successfully with local model.")
 
-        # Return the segments which contain text and timestamps
         return result['segments']
     except Exception as e:
-        print(f"Error transcribing audio with Whisper: {e}")
+        print(f"Error transcribing audio with local Whisper model: {e}")
         return None
 
 def translate_text(text, src_lang, dest_lang):
     """
-    Translates text from a source language to a destination language.
+    Translates text. Uses DeepL API if a key is provided, otherwise falls back to googletrans.
     """
-    translator = Translator()
+    deepl_api_key = os.getenv("DEEPL_API_KEY")
+
+    # DeepL has specific target language codes, e.g., 'EN-US', 'EN-GB'.
+    # We'll simplify and use the base language code.
+    if dest_lang.lower() == 'en':
+        dest_lang = 'EN-US'
+
+    if deepl_api_key and deepl_api_key != "your_deepl_api_key_here":
+        try:
+            translator = deepl.Translator(deepl_api_key)
+            result = translator.translate_text(text, source_lang=src_lang.upper(), target_lang=dest_lang.upper())
+            print("Text translated successfully using DeepL.")
+            return result.text
+        except Exception as e:
+            print(f"Error with DeepL translation: {e}")
+            print("Falling back to googletrans.")
+
+    # Fallback to googletrans
     try:
+        translator = Translator()
         translated_text = translator.translate(text, src=src_lang, dest=dest_lang).text
-        print(f"Text translated successfully to {dest_lang}.")
+        print(f"Text translated successfully using googletrans.")
         return translated_text
     except Exception as e:
-        print(f"Error translating text: {e}")
+        print(f"Error translating text with googletrans: {e}")
         return None
 
 async def text_to_speech(text, lang, output_audio_path):
